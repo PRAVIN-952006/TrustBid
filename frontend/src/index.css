@@ -109,3 +109,73 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+:root {
+  --phase-commit: light-dark(#075985, #7dd3fc);
+  --phase-reveal: light-dark(#854000, #fbbf24);
+  --phase-ended: light-dark(#475569, #cbd5e1);
+  --phase-settled: light-dark(#06603e, #6ee7a8);
+  --phase-disputed: light-dark(#991b1b, #ff9999);
+}
+
+.phase-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.3em 0.8em;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.phase-badge::before {
+  content: "";
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.phase-badge[data-phase="COMMIT"] { color: var(--phase-commit); }
+.phase-badge[data-phase="REVEAL"] { color: var(--phase-reveal); }
+.phase-badge[data-phase="ENDED"] { color: var(--phase-ended); }
+.phase-badge[data-phase="SETTLED"] { color: var(--phase-settled); }
+.phase-badge[data-phase="DISPUTED"] { color: var(--phase-disputed); }
+
+.countdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.65rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.countdown [role="timer"] {
+  color: var(--text-h);
+  font: 600 1.125rem/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tb-button {
+  max-width: 100%;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.tb-button:disabled,
+.tb-button:disabled:hover {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--tint);
+  border-color: var(--border);
+}
