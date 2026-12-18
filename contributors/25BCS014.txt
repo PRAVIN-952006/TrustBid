@@ -1,0 +1,7 @@
+Name: Aditya Dhaked
+College: IIITDM Jabalpur
+Roll Number: 25BCS014
+Branch: CSE
+Year: 2nd Year
+GitHub Username: dhkd-aditya
+One Line About Yourself: B.Tech CSE student interested in AI/ML, software development, and open-source contributions.
