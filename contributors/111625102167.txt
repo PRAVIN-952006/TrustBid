@@ -1,0 +1,7 @@
+﻿Name: Raghul Jaganathan
+College: R.M.K. College of Engineering and Technology
+Roll Number: 111625102167
+Branch: B.E. Computer Science and Engineering (CSE)
+Year: 2nd Year (2025-2029)
+GitHub Username: raghul-2403
+One Line About Yourself: Full-stack and cloud developer building scalable apps and exploring AI and systems.
