@@ -1,0 +1,7 @@
+Name: Sameer
+College: KLH University
+Roll Number: 2510030059
+Branch: Computer Science and Engineering (CSE)
+Year: 2nd Year
+GitHub Username: s4meer-dev
+One Line About Yourself: 2nd-year B.Tech CSE student interested in AI/ML, backend engineering, and open-source software.
