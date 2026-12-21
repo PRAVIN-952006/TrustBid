@@ -1,0 +1,7 @@
+Name: Akib Shaikh
+College: N. K. Orchid College of Engineering & Technology, Solapur
+Roll Number: 21
+Branch: Computer Science and Engineering
+Year: 3rd Year
+GitHub Username: AKIB2005
+One Line About Yourself: Passionate about software development, open source, and building practical solutions.
