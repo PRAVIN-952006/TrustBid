@@ -1,0 +1,7 @@
+Name: Neer Patel
+College: VIT Chennai
+Roll Number: 25BAI1181
+Branch: CSE (AI and ML)
+Year: 2nd
+GitHub Username: neerpatel2255
+One Line About Yourself: A developer interested in AI, full-stack development and exploring blockchain technology.
