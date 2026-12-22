@@ -1,0 +1,7 @@
+Name: Mohd Rizwan 
+College name=:Iec College of engineering and technology 
+Roll number:2300900100083
+Branch: Computer science and engineering 
+Year: 4th 
+GitHub username: mohd12rizwan
+one line : Always excited to learn new technologies and collaborate with others.
