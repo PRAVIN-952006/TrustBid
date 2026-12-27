@@ -1,23 +1,77 @@
-const { pinFileToIPFS, pinJSONToIPFS } = require("../utils/pinata");
+import {
+  pinFileToIPFS,
+  pinJSONToIPFS,
+  unpinFromIPFS,
+} from "../utils/pinata.js";
+import {
+  validateAssetTextFields,
+  validateUploadedFiles,
+} from "../utils/fileValidation.js";
 
 /**
- * * Upload image, certificate, and inspectionReport to Pinata,
- * then pin standard ERC-721 metadata JSON and return metadataCID.
+ * Upload validated asset image, optional certificate, and optional inspectionReport
+ * to Pinata IPFS, then pin ERC-721-compatible metadata JSON and return its CID & URI.
+ *
+ * On partial failure, attempts best-effort cleanup of already-pinned file CIDs
+ * and delegates error formatting to the centralized Express error handler.
  */
-async function uploadAssetBundle(req, res) {
+export async function uploadAssetBundle(req, res, next) {
+  const pinnedFileCids = [];
+
   try {
-    // Pending: // 1. Validate req.body (name, description) and req.files (allowed image/PDF mime types)
-    // 2. Call pinFileToIPFS for image, certificate, inspectionReport
-    // 3. Build metadata JSON: { name, description, image, certificate, inspectionReport }
-    // 4. Call pinJSONToIPFS(metadata) and return { status: "success", metadataCID, metadataURI }
-    return res.status(501).json({
-      status: "todo",
-      message: "Not implemented yet",
+    const { name, description } = validateAssetTextFields(req.body);
+    const { image, certificate, inspectionReport } = validateUploadedFiles(
+      req.files
+    );
+
+    const imageCID = await pinFileToIPFS(image.buffer, image.fileName, {
+      mimeType: image.mimeType,
+    });
+    pinnedFileCids.push(imageCID);
+
+    let certificateCID = null;
+    if (certificate) {
+      certificateCID = await pinFileToIPFS(
+        certificate.buffer,
+        certificate.fileName,
+        { mimeType: certificate.mimeType }
+      );
+      pinnedFileCids.push(certificateCID);
+    }
+
+    let inspectionReportCID = null;
+    if (inspectionReport) {
+      inspectionReportCID = await pinFileToIPFS(
+        inspectionReport.buffer,
+        inspectionReport.fileName,
+        { mimeType: inspectionReport.mimeType }
+      );
+      pinnedFileCids.push(inspectionReportCID);
+    }
+
+    const metadata = {
+      name,
+      description,
+      image: `ipfs://${imageCID}`,
+      certificate: certificateCID ? `ipfs://${certificateCID}` : null,
+      inspectionReport: inspectionReportCID
+        ? `ipfs://${inspectionReportCID}`
+        : null,
+    };
+
+    const metadataCID = await pinJSONToIPFS(metadata);
+
+    return res.status(201).json({
+      status: "success",
+      metadataCID,
+      metadataURI: `ipfs://${metadataCID}`,
     });
   } catch (error) {
-    console.error("IPFS upload error:", error);
-    return res.status(500).json({ status: "error", message: error.message });
+    if (pinnedFileCids.length > 0) {
+      await Promise.allSettled(
+        pinnedFileCids.map((cid) => unpinFromIPFS(cid))
+      );
+    }
+    return next(error);
   }
 }
-
-module.exports = { uploadAssetBundle };
