@@ -10,10 +10,12 @@ import {
 
 /**
  * Upload validated asset image, optional certificate, and optional inspectionReport
- * to Pinata IPFS, then pin ERC-721-compatible metadata JSON and return its CID & URI.
+ * concurrently to Pinata IPFS, then pin ERC-721-compatible metadata JSON and return
+ * its CID & URI.
  *
- * On partial failure, attempts best-effort cleanup of already-pinned file CIDs
- * and delegates error formatting to the centralized Express error handler.
+ * On partial failure (either during parallel file pinning or metadata JSON pinning),
+ * attempts best-effort unpin of every already-pinned file CID and delegates error
+ * formatting to the centralized Express error handler.
  */
 export async function uploadAssetBundle(req, res, next) {
   const pinnedFileCids = [];
@@ -24,38 +26,46 @@ export async function uploadAssetBundle(req, res, next) {
       req.files
     );
 
-    const imageCID = await pinFileToIPFS(image.buffer, image.fileName, {
-      mimeType: image.mimeType,
-    });
-    pinnedFileCids.push(imageCID);
-
-    let certificateCID = null;
+    const filesToPin = [{ key: "image", file: image }];
     if (certificate) {
-      certificateCID = await pinFileToIPFS(
-        certificate.buffer,
-        certificate.fileName,
-        { mimeType: certificate.mimeType }
-      );
-      pinnedFileCids.push(certificateCID);
+      filesToPin.push({ key: "certificate", file: certificate });
+    }
+    if (inspectionReport) {
+      filesToPin.push({ key: "inspectionReport", file: inspectionReport });
     }
 
-    let inspectionReportCID = null;
-    if (inspectionReport) {
-      inspectionReportCID = await pinFileToIPFS(
-        inspectionReport.buffer,
-        inspectionReport.fileName,
-        { mimeType: inspectionReport.mimeType }
-      );
-      pinnedFileCids.push(inspectionReportCID);
+    const pinResults = await Promise.allSettled(
+      filesToPin.map(({ file }) =>
+        pinFileToIPFS(file.buffer, file.fileName, { mimeType: file.mimeType })
+      )
+    );
+
+    const cidsByKey = {};
+    let firstError = null;
+
+    pinResults.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        const cid = result.value;
+        pinnedFileCids.push(cid);
+        cidsByKey[filesToPin[index].key] = cid;
+      } else if (!firstError) {
+        firstError = result.reason;
+      }
+    });
+
+    if (firstError) {
+      throw firstError;
     }
 
     const metadata = {
       name,
       description,
-      image: `ipfs://${imageCID}`,
-      certificate: certificateCID ? `ipfs://${certificateCID}` : null,
-      inspectionReport: inspectionReportCID
-        ? `ipfs://${inspectionReportCID}`
+      image: `ipfs://${cidsByKey.image}`,
+      certificate: cidsByKey.certificate
+        ? `ipfs://${cidsByKey.certificate}`
+        : null,
+      inspectionReport: cidsByKey.inspectionReport
+        ? `ipfs://${cidsByKey.inspectionReport}`
         : null,
     };
 

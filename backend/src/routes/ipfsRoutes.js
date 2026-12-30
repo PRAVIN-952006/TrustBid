@@ -4,6 +4,7 @@ import { uploadAssetBundle } from "../controllers/ipfsController.js";
 import {
   MAX_FILE_SIZE_BYTES,
   MAX_FILES_PER_REQUEST,
+  MAX_TEXT_FIELD_SIZE_BYTES,
   createHttpError,
 } from "../utils/fileValidation.js";
 
@@ -15,6 +16,8 @@ const upload = multer({
     fileSize: MAX_FILE_SIZE_BYTES,
     files: MAX_FILES_PER_REQUEST,
     fields: 10,
+    fieldSize: MAX_TEXT_FIELD_SIZE_BYTES,
+    parts: 15,
   },
 });
 
@@ -58,6 +61,23 @@ function handleMultipartUpload(req, res, next) {
                 : "Unexpected or duplicate file field",
               400
             )
+          );
+        case "LIMIT_FIELD_VALUE":
+          return next(
+            createHttpError(
+              err.field
+                ? `Text field '${err.field}' exceeds the maximum allowed size`
+                : "Text field exceeds the maximum allowed size",
+              400
+            )
+          );
+        case "LIMIT_FIELD_COUNT":
+          return next(
+            createHttpError("Too many text fields in multipart request", 400)
+          );
+        case "LIMIT_PART_COUNT":
+          return next(
+            createHttpError("Too many parts in multipart request", 400)
           );
         default:
           return next(

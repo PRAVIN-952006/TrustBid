@@ -4,6 +4,7 @@ export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_FILES_PER_REQUEST = 3;
 export const MAX_NAME_LENGTH = 100;
 export const MAX_DESCRIPTION_LENGTH = 2000;
+export const MAX_TEXT_FIELD_SIZE_BYTES = 16 * 1024; // 16 KiB
 
 export const ALLOWED_FILE_FIELDS = Object.freeze([
   "image",
@@ -123,11 +124,25 @@ export function sanitizeFileName(originalName, fallback = "file") {
   if (typeof originalName !== "string") {
     return fallback;
   }
-  const base = path.basename(originalName).replace(/[^\w.-]/g, "_").trim();
+  const normalized = originalName.replace(/\\/g, "/");
+  const base = path.posix.basename(normalized).replace(/[^\w.-]/g, "_").trim();
   if (!base || base === "." || base === "..") {
     return fallback;
   }
   return base.slice(0, 128);
+}
+
+/**
+ * Normalize a declared MIME type by stripping optional parameters (e.g. "; charset=binary").
+ *
+ * @param {unknown} rawMime
+ * @returns {string}
+ */
+function normalizeMimeType(rawMime) {
+  if (typeof rawMime !== "string") {
+    return "";
+  }
+  return rawMime.split(";")[0].trim().toLowerCase();
 }
 
 /**
@@ -140,6 +155,10 @@ export function sanitizeFileName(originalName, fallback = "file") {
 export function validateSingleFile(file, fieldName) {
   if (!file || !Buffer.isBuffer(file.buffer)) {
     throw createHttpError(`Invalid file payload for field '${fieldName}'`, 400);
+  }
+
+  if (typeof file.originalname === "string" && file.originalname.includes("\0")) {
+    throw createHttpError(`Invalid filename for field '${fieldName}'`, 400);
   }
 
   if (file.buffer.length === 0 || file.size === 0) {
@@ -172,8 +191,7 @@ export function validateSingleFile(file, fieldName) {
     );
   }
 
-  const declaredMime =
-    typeof file.mimetype === "string" ? file.mimetype.toLowerCase().trim() : "";
+  const declaredMime = normalizeMimeType(file.mimetype);
   if (!allowedSet.has(declaredMime)) {
     throw createHttpError(
       `Unsupported MIME type '${declaredMime || "unknown"}' for '${fieldName}'. Allowed formats: ${allowedLabel}`,
@@ -216,11 +234,25 @@ export function validateSingleFile(file, fieldName) {
  * @param {Record<string, unknown> | undefined} body
  * @returns {{ name: string, description: string }}
  */
+const ALLOWED_TEXT_FIELDS = new Set(["name", "description"]);
+
 export function validateAssetTextFields(body) {
   const payload = body && typeof body === "object" ? body : {};
 
+  for (const key of Object.keys(payload)) {
+    if (!ALLOWED_TEXT_FIELDS.has(key)) {
+      throw createHttpError(`Unexpected text field '${key}'`, 400);
+    }
+  }
+
+  if (Array.isArray(payload.name)) {
+    throw createHttpError("Duplicate 'name' field is not allowed", 400);
+  }
   if (typeof payload.name !== "string") {
     throw createHttpError("Asset name is required and must be a string", 400);
+  }
+  if (payload.name.includes("\0")) {
+    throw createHttpError("Asset name contains invalid null characters", 400);
   }
   const name = payload.name.trim();
   if (name.length === 0) {
@@ -233,9 +265,18 @@ export function validateAssetTextFields(body) {
     );
   }
 
+  if (Array.isArray(payload.description)) {
+    throw createHttpError("Duplicate 'description' field is not allowed", 400);
+  }
   if (typeof payload.description !== "string") {
     throw createHttpError(
       "Asset description is required and must be a string",
+      400
+    );
+  }
+  if (payload.description.includes("\0")) {
+    throw createHttpError(
+      "Asset description contains invalid null characters",
       400
     );
   }

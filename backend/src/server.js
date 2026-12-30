@@ -9,6 +9,18 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
+function redactSecrets(text) {
+  let clean = typeof text === "string" ? text : "";
+  const jwt =
+    typeof process.env.PINATA_JWT === "string"
+      ? process.env.PINATA_JWT.trim()
+      : "";
+  if (jwt) {
+    clean = clean.split(jwt).join("[REDACTED]");
+  }
+  return clean.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+}
+
 // Essential middleware
 app.use(cors());
 
@@ -53,10 +65,11 @@ app.use((err, _req, res, _next) => {
     err instanceof SyntaxError && err.status === 400 && "body" in err;
   const statusCode = isMalformedJson
     ? 400
-    : err.status || err.statusCode || 500;
-  const message = isMalformedJson
+    : err?.status || err?.statusCode || 500;
+  const rawMessage = isMalformedJson
     ? "Invalid JSON payload"
-    : err.message || "Internal Server Error";
+    : err?.message || "Internal Server Error";
+  const message = redactSecrets(rawMessage);
 
   console.error(`[ERROR] ${statusCode} - ${message}`);
 
