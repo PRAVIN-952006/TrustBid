@@ -1,0 +1,39 @@
+TrustBid | Brand Logo & DApp UI/UX Mockups (Issue #120)
+Roll number    2370059
+
+PUBLIC VIEW-ONLY LINKS (NO LOGIN REQUIRED)
+Canva   Brand Logo Suite (Circle, Banner, Combined)    https://canva.link/amu9c2stz5s7c6y
+Figma   DApp UI/UX Mockups (Desktop & Mobile)          https://www.figma.com/design/mo3c7hAT8c6K6HiFKxGyUK/Untitled?node-id=0-1&t=Ok8twJz8jfa6wtbv-1
+
+COLOR PALETTE (HEX)
+#FAF8F4   Paper         Page background, input fields, and text on rust buttons
+#F2EDE3   Parchment     Item illustration frames and secondary action panels
+#1C1B18   Ink           Primary text, 1.5px outlines, rules, and SETTLED badge
+#A04329   Rust          Primary action button, links, hand-drawn underlines, and DISPUTE badge
+#285C50   Pine          COMMIT phase badge and confirmation states
+#795312   Ochre         REVEAL phase badge and timer emphasis
+
+TYPOGRAPHY HIERARCHY
+Georgia          Regular & Italic    44-56px desktop / 31-39px mobile    Page titles & wordmark
+Georgia          Regular             22-38px                             Section & auction titles
+Helvetica Neue   Regular & Bold      14-18px                             Body text, inputs, buttons
+Helvetica Neue   Regular & Bold      11-14px                             Phase badges, labels, metadata
+
+LAYOUT & RESPONSIVENESS
+Desktop    1440px viewport width, 1168px centered content container
+Mobile     390px viewport width, 358px content container
+Borders    1.5px charcoal ink borders on primary cards and inputs, subtle dividers between rows
+Actions    One filled primary CTA per state with outlined or text secondary actions
+
+SCREENS INCLUDED (DESKTOP + MOBILE PNG EXPORTS)
+01  Explore Auctions
+02  Create Auction and IPFS Upload
+03  Auction Detail — Commit Phase
+04  Auction Detail — Reveal and Settlement Phase
+05  My Bids and Secret Vault
+06  Dispute DAO
+
+LOGO VARIANTS INCLUDED (PNG EXPORTS)
+- logo-circle.png (2000x2000, transparent)
+- logo-banner.png (2400x800)
+- logo-combined.png (2000x800)
