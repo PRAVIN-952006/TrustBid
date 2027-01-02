@@ -141,19 +141,16 @@ export default function AuctionCard({ auction }) {
         <div className="auction-card-status">
           {isActivePhase ? (
             hasValidDeadline ? (
-              <>
-                {/* Remount CountdownTimer if expiry clears after a backward clock jump. */}
-                <CountdownTimer
-                  key={isExpired ? "expired" : "active"}
-                  deadline={deadline}
-                  label={phaseConfig.label}
-                />
-                {isExpired && (
-                  <p className="auction-card-expired" role="status">
+              isExpired ? (
+                <div className="auction-card-expiry-row">
+                  <span>{phaseConfig.label}</span>
+                  <span className="auction-card-expired" role="status">
                     {phaseConfig.expiredText}
-                  </p>
-                )}
-              </>
+                  </span>
+                </div>
+              ) : (
+                <CountdownTimer deadline={deadline} label={phaseConfig.label} />
+              )
             ) : (
               <div className="auction-card-status-row">
                 <span>Status</span>

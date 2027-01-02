@@ -134,7 +134,8 @@
   min-height: 24px;
 }
 
-.auction-card-status .countdown {
+.auction-card-status .countdown,
+.auction-card-expiry-row {
   display: flex;
   width: 100%;
   flex-wrap: wrap;
@@ -154,11 +155,12 @@
 }
 
 .auction-card-expired {
-  margin: 0;
+  margin-left: auto;
   color: var(--error);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
+  text-align: right;
 }
 
 .auction-card-action {
