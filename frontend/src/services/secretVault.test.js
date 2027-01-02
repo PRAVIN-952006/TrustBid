@@ -1,5 +1,6 @@
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { computeBidCommitment } from "./contractService.js";
 import {
   SECRET_VAULT_STORAGE_KEY,
   buildBackupFileName,
@@ -654,6 +655,203 @@ describe("wallet scoping", () => {
     assert.deepEqual(filterBidSecretsByWallet(getBidSecrets(), null), []);
     assert.deepEqual(filterBidSecretsByWallet(getBidSecrets(), undefined), []);
     assert.deepEqual(getBidSecretsForWallet(undefined), []);
+  });
+});
+
+describe("backup header must agree with its entries", () => {
+  function backup(overrides = {}, entryOverrides = {}) {
+    return {
+      type: "trustbid-secret-vault",
+      version: 1,
+      exportedAt: "2027-01-02T08:00:00.000Z",
+      wallet: WALLET_A,
+      chainId: 11155111,
+      auctionHouse: AUCTION_HOUSE,
+      entries: [
+        {
+          auctionId: "42",
+          bidder: WALLET_A,
+          bidAmountWei: "1500000000000000000",
+          secret: "my-secret-passphrase-2026",
+          commitment: KNOWN_COMMITMENT,
+          timestamp: "2027-01-02T07:30:00.000Z",
+          chainId: 11155111,
+          auctionHouse: AUCTION_HOUSE,
+          ...entryOverrides,
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("rejects a backup whose entry belongs to another wallet", () => {
+    saveBidSecret(baseEntry({ auctionId: "keep-me" }));
+    const before = globalThis.localStorage.getItem(SECRET_VAULT_STORAGE_KEY);
+
+    const otherWallet = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+    const otherCommitment = computeBidCommitment(
+      "1500000000000000000",
+      "my-secret-passphrase-2026",
+      otherWallet
+    );
+    const result = restoreSecretBackup(
+      JSON.stringify(backup({}, { bidder: otherWallet, commitment: otherCommitment }))
+    );
+
+    assert.equal(result.ok, false);
+    assert.equal(result.status, "invalid-backup");
+    assert.ok(result.errors.some((error) => /does not match the backup wallet/i.test(error)));
+    assert.equal(globalThis.localStorage.getItem(SECRET_VAULT_STORAGE_KEY), before);
+  });
+
+  it("rejects a backup whose entry is on another chain", () => {
+    const result = restoreSecretBackup(JSON.stringify(backup({}, { chainId: 31337 })));
+
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => /does not match the backup chain ID/i.test(error)));
+    assert.equal(getBidSecrets().length, 0);
+  });
+
+  it("rejects a backup whose entry uses another AuctionHouse", () => {
+    const result = restoreSecretBackup(JSON.stringify(backup({}, { auctionHouse: WALLET_B })));
+
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => /does not match the backup AuctionHouse/i.test(error)));
+  });
+
+  it("accepts a consistent backup", () => {
+    const result = restoreSecretBackup(JSON.stringify(backup()));
+
+    assert.equal(result.ok, true);
+    assert.equal(result.added, 1);
+  });
+
+  it("accepts an entry that leaves the optional network fields out", () => {
+    const result = restoreSecretBackup(
+      JSON.stringify(backup({}, { chainId: null, auctionHouse: null }))
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(result.added, 1);
+  });
+});
+
+describe("values are rejected rather than coerced", () => {
+  it("does not accept a boolean as a chain ID", () => {
+    const saved = saveBidSecret(baseEntry({ chainId: true }));
+    assert.equal(saved.status, "invalid");
+    assert.match(saved.errors.chainId, /non-negative integer/i);
+
+    const backup = {
+      type: "trustbid-secret-vault",
+      version: 1,
+      wallet: WALLET_A,
+      entries: [
+        {
+          auctionId: "1",
+          bidder: WALLET_A,
+          bidAmountWei: "1000",
+          secret: "s",
+          commitment: computeBidCommitment("1000", "s", WALLET_A),
+          timestamp: "2027-01-02T07:30:00.000Z",
+          chainId: true,
+        },
+      ],
+    };
+    const result = restoreSecretBackup(JSON.stringify(backup));
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => /Chain ID must be a non-negative integer/i.test(error)));
+  });
+
+  it("rejects floats, hex strings and other chain ID shapes but keeps digit strings", () => {
+    assert.equal(saveBidSecret(baseEntry({ auctionId: "a", chainId: 1.5 })).status, "invalid");
+    assert.equal(saveBidSecret(baseEntry({ auctionId: "b", chainId: "0x1" })).status, "invalid");
+    assert.equal(saveBidSecret(baseEntry({ auctionId: "c", chainId: [1] })).status, "invalid");
+
+    const saved = saveBidSecret(baseEntry({ auctionId: "d", chainId: "11155111" }));
+    assert.equal(saved.status, "saved");
+    assert.equal(saved.entry.chainId, 11155111);
+  });
+
+  it("does not accept a boolean as a timestamp", () => {
+    const saved = saveBidSecret(baseEntry({ timestamp: true }));
+    assert.equal(saved.status, "invalid");
+    assert.match(saved.errors.timestamp, /valid date/i);
+  });
+
+  it("does not accept a string or boolean as the backup version", () => {
+    const base = {
+      type: "trustbid-secret-vault",
+      wallet: WALLET_A,
+      entries: [
+        {
+          auctionId: "1",
+          bidder: WALLET_A,
+          bidAmountWei: "1000",
+          secret: "s",
+          commitment: computeBidCommitment("1000", "s", WALLET_A),
+          timestamp: "2027-01-02T07:30:00.000Z",
+        },
+      ],
+    };
+
+    assert.equal(restoreSecretBackup(JSON.stringify({ ...base, version: "1" })).ok, false);
+    assert.equal(restoreSecretBackup(JSON.stringify({ ...base, version: true })).ok, false);
+    assert.equal(restoreSecretBackup(JSON.stringify({ ...base, version: 1 })).ok, true);
+  });
+});
+
+describe("stored records missing required fields are reported, not repaired", () => {
+  const storedEntry = {
+    auctionId: "42",
+    bidder: WALLET_A,
+    bidAmountWei: "1500000000000000000",
+    secret: "my-secret-passphrase-2026",
+    commitment: KNOWN_COMMITMENT,
+    timestamp: "2027-01-02T07:30:00.000Z",
+  };
+
+  it("keeps a record with no commitment hash and reports it as invalid", () => {
+    const withoutCommitment = { ...storedEntry };
+    delete withoutCommitment.commitment;
+    globalThis.localStorage.setItem(SECRET_VAULT_STORAGE_KEY, JSON.stringify([withoutCommitment]));
+
+    const vault = readSecretVault();
+    assert.equal(vault.entries.length, 0);
+    assert.equal(vault.invalidCount, 1);
+
+    // Nothing was regenerated in storage.
+    const raw = readRaw();
+    assert.equal(raw.length, 1);
+    assert.equal("commitment" in raw[0], false);
+    assert.equal(raw[0].secret, "my-secret-passphrase-2026");
+  });
+
+  it("keeps a record with no timestamp and reports it as invalid", () => {
+    const withoutTimestamp = { ...storedEntry };
+    delete withoutTimestamp.timestamp;
+    globalThis.localStorage.setItem(SECRET_VAULT_STORAGE_KEY, JSON.stringify([withoutTimestamp]));
+
+    const vault = readSecretVault();
+    assert.equal(vault.entries.length, 0);
+    assert.equal(vault.invalidCount, 1);
+
+    const raw = readRaw();
+    assert.equal("timestamp" in raw[0], false);
+  });
+
+  it("still generates both fields when a new secret is saved", () => {
+    const saved = saveBidSecret({
+      auctionId: "7",
+      bidder: WALLET_A,
+      bidAmountWei: "1000",
+      secret: "fresh-secret",
+    });
+
+    assert.equal(saved.status, "saved");
+    assert.match(saved.entry.commitment, /^0x[0-9a-f]{64}$/);
+    assert.match(saved.entry.timestamp, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(getBidSecrets().length, 1);
   });
 });
 

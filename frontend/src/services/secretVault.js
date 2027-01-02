@@ -91,26 +91,58 @@ function normalizeAuctionId(auctionId) {
   return trimmed;
 }
 
-function normalizeChainId(chainId) {
-  if (chainId === null || chainId === undefined || chainId === "") {
-    return null;
+const UNSIGNED_INT_STRING = /^\d+$/;
+
+/**
+ * Reads an optional chain ID without coercing anything. A non-negative integer
+ * number or a string of digits (the two forms this app writes) is accepted;
+ * booleans, arrays, objects, floats and hex strings are rejected instead of
+ * being converted, so `true` can never become chain ID 1.
+ */
+function readChainId(value) {
+  if (value === null || value === undefined || value === "") {
+    return { provided: false, value: null, error: null };
   }
-  const parsed = Number(chainId);
-  if (!Number.isInteger(parsed) || parsed < 0) {
-    return null;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 0) {
+      return { provided: true, value: null, error: "Chain ID must be a non-negative integer" };
+    }
+    return { provided: true, value, error: null };
   }
-  return parsed;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!UNSIGNED_INT_STRING.test(trimmed)) {
+      return { provided: true, value: null, error: "Chain ID must be a non-negative integer" };
+    }
+    return { provided: true, value: Number(trimmed), error: null };
+  }
+  return { provided: true, value: null, error: "Chain ID must be a non-negative integer" };
 }
 
-function normalizeTimestamp(timestamp) {
-  if (timestamp === null || timestamp === undefined || timestamp === "") {
-    return new Date().toISOString();
+function normalizeChainId(value) {
+  return readChainId(value).value;
+}
+
+/**
+ * Reads an optional timestamp without coercing anything: only a finite number
+ * (epoch milliseconds) or a string is accepted, so `true` cannot become a date.
+ */
+function readTimestamp(value) {
+  if (value === null || value === undefined || value === "") {
+    return { provided: false, value: new Date().toISOString(), error: null };
   }
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) {
-    return null;
+  let date = null;
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) {
+      date = new Date(value);
+    }
+  } else if (typeof value === "string") {
+    date = new Date(value);
   }
-  return date.toISOString();
+  if (!date || Number.isNaN(date.getTime())) {
+    return { provided: true, value: null, error: "Timestamp must be a valid date" };
+  }
+  return { provided: true, value: date.toISOString(), error: null };
 }
 
 /**
@@ -186,13 +218,11 @@ export function validateBidSecret(input, options = {}) {
     errors.secret = "Secret passphrase must be a non-empty string";
   }
 
-  let chainId = null;
-  if (input.chainId !== null && input.chainId !== undefined && input.chainId !== "") {
-    chainId = normalizeChainId(input.chainId);
-    if (chainId === null) {
-      errors.chainId = "Chain ID must be a non-negative integer";
-    }
+  const chain = readChainId(input.chainId);
+  if (chain.error) {
+    errors.chainId = chain.error;
   }
+  const chainId = chain.value;
 
   let auctionHouse = null;
   if (
@@ -206,17 +236,13 @@ export function validateBidSecret(input, options = {}) {
     }
   }
 
-  let timestamp = normalizeTimestamp(null);
-  if (input.timestamp !== null && input.timestamp !== undefined && input.timestamp !== "") {
-    const parsedTimestamp = normalizeTimestamp(input.timestamp);
-    if (parsedTimestamp === null) {
-      errors.timestamp = "Timestamp must be a valid date";
-    } else {
-      timestamp = parsedTimestamp;
-    }
-  } else if (requireTimestamp) {
+  const stamp = readTimestamp(input.timestamp);
+  if (stamp.error) {
+    errors.timestamp = stamp.error;
+  } else if (!stamp.provided && requireTimestamp) {
     errors.timestamp = "Timestamp is required";
   }
+  const timestamp = stamp.value;
 
   let commitment = null;
   const hasCommitment =
@@ -343,7 +369,7 @@ export function readSecretVault() {
   for (const item of parsed) {
     let result;
     try {
-      result = validateBidSecret(item);
+      result = validateBidSecret(item, { requireCommitment: true, requireTimestamp: true });
     } catch {
       // A malformed record must never break the vault; it is kept untouched.
       result = null;
@@ -582,8 +608,9 @@ export function parseSecretBackup(input) {
     errors.push(`Backup file is not a TrustBid secret vault backup (expected type "${SECRET_VAULT_BACKUP_TYPE}")`);
   }
 
-  const version = Number(data.version);
-  if (!Number.isInteger(version) || version < 1) {
+  // Only a real integer is a version; "1" or true are not coerced into one.
+  const version = typeof data.version === "number" && Number.isInteger(data.version) ? data.version : null;
+  if (version === null || version < 1) {
     errors.push("Backup file is missing a valid version");
   } else if (version > SECRET_VAULT_BACKUP_VERSION) {
     errors.push(
@@ -591,8 +618,22 @@ export function parseSecretBackup(input) {
     );
   }
 
-  if (data.wallet !== undefined && data.wallet !== null && !normalizeBidderAddress(data.wallet)) {
+  const headerWallet =
+    data.wallet !== undefined && data.wallet !== null ? normalizeBidderAddress(data.wallet) : null;
+  if (data.wallet !== undefined && data.wallet !== null && !headerWallet) {
     errors.push("Backup file wallet is not a valid Ethereum address");
+  }
+
+  const headerChain = readChainId(data.chainId);
+  if (headerChain.error) {
+    errors.push(`Backup file chain ID is invalid: ${headerChain.error}`);
+  }
+
+  const hasHeaderHouse =
+    data.auctionHouse !== undefined && data.auctionHouse !== null && data.auctionHouse !== "";
+  const headerHouse = hasHeaderHouse ? normalizeBidderAddress(data.auctionHouse) : null;
+  if (hasHeaderHouse && !headerHouse) {
+    errors.push("Backup file AuctionHouse address is not a valid Ethereum address");
   }
 
   if (!Array.isArray(data.entries) || data.entries.length === 0) {
@@ -627,6 +668,32 @@ export function parseSecretBackup(input) {
     return { ok: false, errors: entryErrors, backup: null };
   }
 
+  // The header describes one wallet on one network with one AuctionHouse
+  // deployment, so every entry has to agree with it. An entry that leaves a
+  // field out is not a contradiction; an entry that states a different value is.
+  const consistencyErrors = [];
+  entries.forEach((entry, index) => {
+    if (headerWallet && entry.bidder.toLowerCase() !== headerWallet.toLowerCase()) {
+      consistencyErrors.push(
+        `Entry ${index + 1}: bidder ${entry.bidder} does not match the backup wallet ${headerWallet}`
+      );
+    }
+    if (headerChain.value !== null && entry.chainId !== null && entry.chainId !== headerChain.value) {
+      consistencyErrors.push(
+        `Entry ${index + 1}: chain ID ${entry.chainId} does not match the backup chain ID ${headerChain.value}`
+      );
+    }
+    if (headerHouse && entry.auctionHouse && entry.auctionHouse.toLowerCase() !== headerHouse.toLowerCase()) {
+      consistencyErrors.push(
+        `Entry ${index + 1}: AuctionHouse ${entry.auctionHouse} does not match the backup AuctionHouse ${headerHouse}`
+      );
+    }
+  });
+
+  if (consistencyErrors.length > 0) {
+    return { ok: false, errors: consistencyErrors, backup: null };
+  }
+
   return {
     ok: true,
     errors: [],
@@ -634,9 +701,9 @@ export function parseSecretBackup(input) {
       type: data.type,
       version,
       exportedAt: data.exportedAt ?? null,
-      wallet: data.wallet ? normalizeBidderAddress(data.wallet) : null,
-      chainId: normalizeChainId(data.chainId),
-      auctionHouse: data.auctionHouse ? normalizeBidderAddress(data.auctionHouse) : null,
+      wallet: headerWallet,
+      chainId: headerChain.value,
+      auctionHouse: headerHouse,
       entries,
     },
   };
