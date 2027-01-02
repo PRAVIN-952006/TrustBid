@@ -522,6 +522,141 @@ describe("restoreSecretBackup", () => {
   });
 });
 
+describe("backup validation requires an existing commitment and timestamp", () => {
+  function backup(entryOverrides = {}) {
+    return {
+      type: "trustbid-secret-vault",
+      version: 1,
+      exportedAt: "2027-01-02T08:00:00.000Z",
+      wallet: WALLET_A,
+      entries: [
+        {
+          auctionId: "42",
+          bidder: WALLET_A,
+          bidAmountWei: "1500000000000000000",
+          secret: "my-secret-passphrase-2026",
+          commitment: KNOWN_COMMITMENT,
+          timestamp: "2027-01-02T07:30:00.000Z",
+          ...entryOverrides,
+        },
+      ],
+    };
+  }
+
+  it("rejects an entry with no commitment hash instead of generating one", () => {
+    saveBidSecret(baseEntry({ auctionId: "keep-me" }));
+    const before = globalThis.localStorage.getItem(SECRET_VAULT_STORAGE_KEY);
+
+    const result = restoreSecretBackup(JSON.stringify(backup({ commitment: undefined })));
+
+    assert.equal(result.ok, false);
+    assert.equal(result.status, "invalid-backup");
+    assert.ok(result.errors.some((error) => /Commitment hash is required/i.test(error)));
+    assert.equal(globalThis.localStorage.getItem(SECRET_VAULT_STORAGE_KEY), before);
+    assert.equal(getBidSecrets().length, 1);
+  });
+
+  it("rejects an entry with no timestamp", () => {
+    const result = restoreSecretBackup(JSON.stringify(backup({ timestamp: undefined })));
+
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => /Timestamp is required/i.test(error)));
+    assert.equal(getBidSecrets().length, 0);
+  });
+
+  it("still fills commitment and timestamp when a secret is saved locally", () => {
+    const saved = saveBidSecret({
+      auctionId: "9",
+      bidder: WALLET_A,
+      bidAmountWei: "1000",
+      secret: "no-hash-supplied",
+    });
+
+    assert.equal(saved.status, "saved");
+    assert.match(saved.entry.commitment, /^0x[0-9a-f]{64}$/);
+    assert.match(saved.entry.timestamp, /^\d{4}-\d{2}-\d{2}T/);
+  });
+});
+
+describe("malformed stored values never throw", () => {
+  const LONE_SURROGATE = "\uD800";
+
+  it("skips a stored record whose secret cannot be hashed and keeps it untouched", () => {
+    const broken = {
+      auctionId: "1",
+      bidder: WALLET_A,
+      bidAmountWei: "1000",
+      secret: LONE_SURROGATE,
+      commitment: KNOWN_COMMITMENT,
+      timestamp: "2027-01-02T07:30:00.000Z",
+    };
+    globalThis.localStorage.setItem(SECRET_VAULT_STORAGE_KEY, JSON.stringify([broken]));
+
+    let vault;
+    assert.doesNotThrow(() => {
+      vault = readSecretVault();
+    });
+    assert.equal(vault.entries.length, 0);
+    assert.equal(vault.invalidCount, 1);
+
+    const saved = saveBidSecret(baseEntry());
+    assert.equal(saved.status, "saved");
+
+    const raw = readRaw();
+    assert.equal(raw.length, 2);
+    assert.equal(raw[0].secret, LONE_SURROGATE);
+  });
+
+  it("rejects a backup entry whose value cannot be hashed, without throwing", () => {
+    const broken = {
+      type: "trustbid-secret-vault",
+      version: 1,
+      wallet: WALLET_A,
+      entries: [
+        {
+          auctionId: "1",
+          bidder: WALLET_A,
+          bidAmountWei: "1000",
+          secret: LONE_SURROGATE,
+          commitment: KNOWN_COMMITMENT,
+          timestamp: "2027-01-02T07:30:00.000Z",
+        },
+      ],
+    };
+
+    let result;
+    assert.doesNotThrow(() => {
+      result = restoreSecretBackup(JSON.stringify(broken));
+    });
+    assert.equal(result.ok, false);
+    assert.equal(getBidSecrets().length, 0);
+  });
+
+  it("reports a field error instead of throwing when validating that value", () => {
+    let result;
+    assert.doesNotThrow(() => {
+      result = validateBidSecret({
+        auctionId: "1",
+        bidder: WALLET_A,
+        bidAmountWei: "1000",
+        secret: LONE_SURROGATE,
+      });
+    });
+    assert.equal(result.valid, false);
+    assert.match(result.errors.commitment, /could not be computed/i);
+  });
+});
+
+describe("wallet scoping", () => {
+  it("returns no entries when no wallet is connected", () => {
+    saveBidSecret(baseEntry());
+
+    assert.deepEqual(filterBidSecretsByWallet(getBidSecrets(), null), []);
+    assert.deepEqual(filterBidSecretsByWallet(getBidSecrets(), undefined), []);
+    assert.deepEqual(getBidSecretsForWallet(undefined), []);
+  });
+});
+
 describe("validateBidSecret", () => {
   it("normalises a complete entry", () => {
     const result = validateBidSecret(

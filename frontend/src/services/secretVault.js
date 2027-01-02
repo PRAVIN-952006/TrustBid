@@ -146,9 +146,18 @@ function isSameBidPayload(a, b) {
 
 /**
  * Validates and normalises one bid secret.
- * Returns { valid, errors, entry } where entry is the normalised copy.
+ *
+ * Options:
+ *   requireCommitment - the entry must already carry a commitment hash; it is
+ *     never generated (imported backups verify an existing hash, they do not
+ *     create one)
+ *   requireTimestamp  - the entry must already carry a timestamp
+ *
+ * Returns { valid, errors, entry } where entry is the normalised copy. This
+ * function never throws: values the hash helper rejects become field errors.
  */
-export function validateBidSecret(input) {
+export function validateBidSecret(input, options = {}) {
+  const { requireCommitment = false, requireTimestamp = false } = options;
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { valid: false, errors: { entry: "Bid secret must be an object" }, entry: null };
   }
@@ -205,14 +214,32 @@ export function validateBidSecret(input) {
     } else {
       timestamp = parsedTimestamp;
     }
+  } else if (requireTimestamp) {
+    errors.timestamp = "Timestamp is required";
   }
 
   let commitment = null;
+  const hasCommitment =
+    input.commitment !== null && input.commitment !== undefined && input.commitment !== "";
+
   if (Object.keys(errors).length === 0) {
-    // Recompute from the stored inputs so a tampered or stale hash is caught.
-    const expected = computeBidCommitment(bidAmountWei, input.secret, bidder);
-    if (input.commitment !== null && input.commitment !== undefined && input.commitment !== "") {
-      if (typeof input.commitment !== "string" || !COMMITMENT_PATTERN.test(input.commitment.trim())) {
+    let expected = null;
+    try {
+      // Recompute from the stored inputs so a tampered or stale hash is caught.
+      expected = computeBidCommitment(bidAmountWei, input.secret, bidder);
+    } catch {
+      errors.commitment =
+        "Commitment hash could not be computed from the bid amount, secret and bidder address";
+    }
+
+    if (!errors.commitment) {
+      if (!hasCommitment) {
+        if (requireCommitment) {
+          errors.commitment = "Commitment hash is required";
+        } else {
+          commitment = expected;
+        }
+      } else if (typeof input.commitment !== "string" || !COMMITMENT_PATTERN.test(input.commitment.trim())) {
         errors.commitment = "Commitment must be a 32-byte hex hash";
       } else if (input.commitment.trim().toLowerCase() !== expected.toLowerCase()) {
         errors.commitment =
@@ -220,8 +247,6 @@ export function validateBidSecret(input) {
       } else {
         commitment = expected;
       }
-    } else {
-      commitment = expected;
     }
   }
 
@@ -316,8 +341,14 @@ export function readSecretVault() {
   const entries = [];
   let invalidCount = 0;
   for (const item of parsed) {
-    const result = validateBidSecret(item);
-    if (result.valid) {
+    let result;
+    try {
+      result = validateBidSecret(item);
+    } catch {
+      // A malformed record must never break the vault; it is kept untouched.
+      result = null;
+    }
+    if (result && result.valid) {
       entries.push(result.entry);
     } else {
       invalidCount += 1;
@@ -576,11 +607,18 @@ export function parseSecretBackup(input) {
   const entryErrors = [];
 
   data.entries.forEach((raw, index) => {
-    const result = validateBidSecret(raw);
-    if (result.valid) {
+    let result;
+    try {
+      result = validateBidSecret(raw, { requireCommitment: true, requireTimestamp: true });
+    } catch {
+      result = null;
+    }
+    if (result && result.valid) {
       entries.push(result.entry);
     } else {
-      const details = Object.values(result.errors).join("; ");
+      const details = result
+        ? Object.values(result.errors).join("; ")
+        : "the entry could not be read";
       entryErrors.push(`Entry ${index + 1}: ${details}`);
     }
   });
