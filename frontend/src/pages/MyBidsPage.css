@@ -136,23 +136,6 @@
   color: inherit;
 }
 
-.vault-blocked pre {
-  margin: 0;
-  max-height: 160px;
-  overflow: auto;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--field);
-  color: var(--text);
-  font: 12px/1.5 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.vault-blocked summary {
-  cursor: pointer;
-}
-
 .vault-connect {
   display: flex;
   align-items: center;

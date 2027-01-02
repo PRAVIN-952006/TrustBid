@@ -17,8 +17,7 @@ import {
 } from "../services/secretVault";
 import "./MyBidsPage.css";
 
-const AUCTION_HOUSE_ADDRESS = import.meta.env.VITE_AUCTION_HOUSE_ADDRESS || null;
-const NO_REVEALED_SECRETS = new Set();
+const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || null;
 
 function shortenAddress(address) {
   if (!address || address.length < 10) {
@@ -66,6 +65,99 @@ function LockIcon() {
   );
 }
 
+/**
+ * The saved entries for one wallet on one network.
+ *
+ * It is mounted with a key made of the wallet and the chain, so switching
+ * wallet, switching network or disconnecting remounts it and every passphrase
+ * starts hidden again - including when the user switches back to a wallet they
+ * had revealed before.
+ */
+function VaultEntryList({ entries, onNotice }) {
+  const [revealed, setRevealed] = useState(() => new Set());
+
+  const toggleSecret = (fieldId) => {
+    setRevealed((current) => {
+      const next = new Set(current);
+      if (next.has(fieldId)) {
+        next.delete(fieldId);
+      } else {
+        next.add(fieldId);
+      }
+      return next;
+    });
+  };
+
+  const handleCopy = async (entry) => {
+    try {
+      await navigator.clipboard.writeText(entry.secret);
+      onNotice({
+        tone: "success",
+        message: "Secret passphrase copied. Clear your clipboard once it is pasted into the reveal form.",
+      });
+    } catch {
+      onNotice({
+        tone: "error",
+        message: "The browser blocked clipboard access. Reveal the passphrase and copy it by hand.",
+      });
+    }
+  };
+
+  return (
+    <ul className="vault-entries">
+      {entries.map((entry) => {
+        const fieldId = secretFieldId(entry);
+        const isShown = revealed.has(fieldId);
+        return (
+          <li className="vault-entry" key={fieldId}>
+            <div className="vault-entry__main">
+              <h3>Auction #{entry.auctionId}</h3>
+              <p className="vault-entry__bid">{formatBidEth(entry.bidAmountWei)} ETH</p>
+              <p className="vault-entry__meta">
+                {entry.chainId !== null && <span>Chain {entry.chainId}</span>}
+                <span>Saved {formatTimestamp(entry.timestamp)}</span>
+              </p>
+              <p className="vault-entry__commitment">
+                <span>Commitment</span>
+                <code title={entry.commitment}>{entry.commitment}</code>
+              </p>
+            </div>
+            <div className="vault-entry__secret">
+              <label htmlFor={fieldId}>Secret passphrase</label>
+              <div className="vault-secret-field">
+                <input
+                  id={fieldId}
+                  type={isShown ? "text" : "password"}
+                  value={entry.secret}
+                  readOnly
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  aria-controls={fieldId}
+                  aria-pressed={isShown}
+                  aria-label={isShown ? "Hide secret passphrase" : "Show secret passphrase"}
+                  onClick={() => toggleSecret(fieldId)}
+                >
+                  {isShown ? "Hide" : "Show"}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary vault-copy"
+                onClick={() => handleCopy(entry)}
+              >
+                Copy secret
+              </button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function MyBidsPage() {
   const {
     account,
@@ -81,7 +173,6 @@ export default function MyBidsPage() {
   } = useWeb3();
 
   const [vault, setVault] = useState(() => readSecretVault());
-  const [revealState, setRevealState] = useState({ account: null, ids: new Set() });
   const [notice, setNotice] = useState(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const fileInputRef = useRef(null);
@@ -89,10 +180,6 @@ export default function MyBidsPage() {
   const refreshVault = useCallback(() => {
     setVault(readSecretVault());
   }, []);
-
-  // Revealed passphrases belong to one wallet only: a switch or disconnect
-  // starts from hidden again without keeping the previous wallet's secrets.
-  const revealed = revealState.account === account ? revealState.ids : NO_REVEALED_SECRETS;
 
   // Keep the vault in sync when another tab saves or restores a secret.
   useEffect(() => {
@@ -109,29 +196,20 @@ export default function MyBidsPage() {
     () =>
       filterBidSecretsByWallet(vault.entries, account, {
         chainId,
-        auctionHouse: AUCTION_HOUSE_ADDRESS,
+        auctionHouse: CONTRACT_ADDRESS,
       }),
     [vault, account, chainId]
   );
 
-  const toggleSecret = (entry) => {
-    const id = secretFieldId(entry);
-    setRevealState((current) => {
-      const next = new Set(current.account === account ? current.ids : []);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return { account, ids: next };
-    });
-  };
+  // Changing the wallet or the network must not leave an old passphrase on
+  // screen, so the list is remounted on any change of either.
+  const revealKey = `${account ?? "disconnected"}|${chainId ?? "unknown"}`;
 
   const handleDownload = () => {
     const result = buildSecretBackup({
       bidder: account,
       chainId,
-      auctionHouse: AUCTION_HOUSE_ADDRESS,
+      auctionHouse: CONTRACT_ADDRESS,
       entries: vault.entries,
     });
 
@@ -187,21 +265,6 @@ export default function MyBidsPage() {
       });
     } finally {
       setIsRestoring(false);
-    }
-  };
-
-  const handleCopy = async (entry) => {
-    try {
-      await navigator.clipboard.writeText(entry.secret);
-      setNotice({
-        tone: "success",
-        message: "Secret passphrase copied. Clear your clipboard once it is pasted into the reveal form.",
-      });
-    } catch {
-      setNotice({
-        tone: "error",
-        message: "The browser blocked clipboard access. Reveal the passphrase and copy it by hand.",
-      });
     }
   };
 
@@ -262,15 +325,10 @@ export default function MyBidsPage() {
         {vault.unreadable && (
           <div className="vault-blocked" role="alert">
             <p>
-              <strong>Saved vault data could not be read.</strong> {vault.message} Saving and
-              restoring are blocked so nothing already stored is lost.
+              <strong>Saved vault data could not be read.</strong> {vault.message} The stored data is
+              kept in this browser untouched and is not shown here, because it can hold secrets for
+              several wallets. Saving and restoring stay blocked until it is cleared.
             </p>
-            {vault.raw && (
-              <details>
-                <summary>Show the stored data</summary>
-                <pre>{vault.raw}</pre>
-              </details>
-            )}
           </div>
         )}
 
@@ -326,60 +384,11 @@ export default function MyBidsPage() {
                 here, and an exported backup can be restored below.
               </p>
             ) : (
-              <ul className="vault-entries">
-                {walletEntries.map((entry) => {
-                  const fieldId = secretFieldId(entry);
-                  const isShown = revealed.has(fieldId);
-                  return (
-                    <li className="vault-entry" key={fieldId}>
-                      <div className="vault-entry__main">
-                        <h3>Auction #{entry.auctionId}</h3>
-                        <p className="vault-entry__bid">
-                          {formatBidEth(entry.bidAmountWei)} ETH
-                        </p>
-                        <p className="vault-entry__meta">
-                          <span>{entry.bidAmountWei} Wei</span>
-                          {entry.chainId !== null && <span>Chain {entry.chainId}</span>}
-                          <span>Saved {formatTimestamp(entry.timestamp)}</span>
-                        </p>
-                        <p className="vault-entry__commitment">
-                          <span>Commitment</span>
-                          <code title={entry.commitment}>{entry.commitment}</code>
-                        </p>
-                      </div>
-                      <div className="vault-entry__secret">
-                        <label htmlFor={fieldId}>Secret passphrase</label>
-                        <div className="vault-secret-field">
-                          <input
-                            id={fieldId}
-                            type={isShown ? "text" : "password"}
-                            value={entry.secret}
-                            readOnly
-                            spellCheck={false}
-                            autoComplete="off"
-                          />
-                          <button
-                            type="button"
-                            aria-controls={fieldId}
-                            aria-pressed={isShown}
-                            aria-label={isShown ? "Hide secret passphrase" : "Show secret passphrase"}
-                            onClick={() => toggleSecret(entry)}
-                          >
-                            {isShown ? "Hide" : "Show"}
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn-secondary vault-copy"
-                          onClick={() => handleCopy(entry)}
-                        >
-                          Copy secret
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+              <VaultEntryList
+                key={revealKey}
+                entries={walletEntries}
+                onNotice={setNotice}
+              />
             )}
           </>
         )}
