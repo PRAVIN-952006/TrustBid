@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ethers } from "ethers";
 import PhaseBadge from "../components/PhaseBadge";
 import CountdownTimer from "../components/CountdownTimer";
 import EventTimeline from "../components/EventTimeline";
+import { MOCK_AUCTIONS, SESSION_START_SECONDS } from "../data/mockAuctions";
 import {
   computeBidCommitment,
   validateBidAmount,
@@ -16,66 +17,23 @@ import "./AuctionDetailPage.css";
 const PHASES = ["COMMIT", "REVEAL", "ENDED", "SETTLED", "DISPUTED"];
 const PREVIEW_BIDDER = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
-function buildAssetSvg({ bgStart, bgEnd, accent, title, subtitle, motif }) {
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="${title}">
-      <defs>
-        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="${bgStart}" />
-          <stop offset="100%" stop-color="${bgEnd}" />
-        </linearGradient>
-      </defs>
-      <rect width="800" height="450" fill="url(#g)" />
-      <circle cx="650" cy="95" r="160" fill="${accent}" opacity="0.12" />
-      <circle cx="130" cy="380" r="140" fill="${accent}" opacity="0.08" />
-      ${motif}
-      <text x="48" y="388" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" opacity="0.92">${title}</text>
-      <text x="48" y="416" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="14" opacity="0.82">${subtitle}</text>
-    </svg>
-  `.trim();
-  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
-}
-
-// Mock auction catalog preserving the exact IDs and asset metadata from HomePage.jsx
-const MOCK_AUCTION_DETAILS = {
+// Detail-only metadata merged with the shared MOCK_AUCTIONS entries from HomePage.jsx
+// so images, asset metadata, and active deadlines stay identical across both pages.
+const AUCTION_DETAIL_EXTRAS = {
   1: {
-    id: 1,
-    title: "Rare Rolex Submariner (1968)",
     description:
       "Vintage 1968 stainless-steel reference 5513 diver with original meters-first matte dial, matching tritium hands, and archived service records.",
-    seller: "0xAlice...91c2",
-    tokenId: 14,
-    phase: "COMMIT",
-    startPrice: "2.00 ETH",
-    startPriceEth: "2.00",
-    minDeposit: "0.50 ETH",
-    minDepositEth: "0.50",
-    cid: "QmX9a...4k2P",
     fullCid: "QmX9a7bK2mN8vP4qR6sT1uW3yZ5cD7eF9gH2jL4k2P",
-    commitOffsetSeconds: 6 * 3600 + 48 * 60 + 12,
-    revealOffsetSeconds: 2 * 3600 + 15 * 60 + 40,
+    fallbackRevealOffset: 2 * 3600 + 15 * 60 + 40,
     winner: "0x3A9f...82D1",
     winningBid: "3.20 ETH",
     refundableBalance: "0.50 ETH",
     dispute: {
       id: "DSP-104",
-      reason: "Buyer requested verification of caseback serial engraving against submitted ownership certificate.",
+      reason:
+        "Buyer requested verification of caseback serial engraving against submitted ownership certificate.",
       status: "Under DAO Review (Mock)",
     },
-    image: buildAssetSvg({
-      bgStart: "#0f241c",
-      bgEnd: "#1f4234",
-      accent: "#70e6a3",
-      title: "Rolex Submariner · Ref. 5513 (1968)",
-      subtitle: "ERC-721 Token #14 · Mock Asset Photograph",
-      motif: `
-        <circle cx="400" cy="205" r="102" fill="#091711" stroke="#70e6a3" stroke-width="5" />
-        <circle cx="400" cy="205" r="82" fill="#0d2219" stroke="#d1fae5" stroke-width="2" stroke-dasharray="6 10" />
-        <line x1="400" y1="205" x2="400" y2="145" stroke="#f8fafc" stroke-width="5" stroke-linecap="round" />
-        <line x1="400" y1="205" x2="448" y2="228" stroke="#70e6a3" stroke-width="4" stroke-linecap="round" />
-        <circle cx="400" cy="205" r="7" fill="#f8fafc" />
-      `,
-    }),
     documents: {
       photo: {
         title: "Asset Photograph",
@@ -93,26 +51,16 @@ const MOCK_AUCTION_DETAILS = {
         title: "Inspection Report",
         cid: "ipfs://QmX9aInsp...2r7M",
         fileType: "Mock Condition Report",
-        summary: "Simulated horology check covering movement amplitude, crystal, and clasp authenticity.",
+        summary:
+          "Simulated horology check covering movement amplitude, crystal, and clasp authenticity.",
       },
     },
   },
   2: {
-    id: 2,
-    title: "2021 Used Car Inspection Lot",
     description:
       "Fleet-maintained 2021 electric sedan lot with clean title documentation, battery health diagnostic printout, and 150-point mechanical checklist.",
-    seller: "0xMotor...44a1",
-    tokenId: 11,
-    phase: "REVEAL",
-    startPrice: "18.00 ETH",
-    startPriceEth: "18.00",
-    minDeposit: "2.00 ETH",
-    minDepositEth: "2.00",
-    cid: "QmP3...8mR1",
     fullCid: "QmP3k9L2vB4nM6xC8zQ1wE5rT7yU9iO2pA4sD8mR1",
-    commitOffsetSeconds: 4 * 3600 + 20 * 60 + 15,
-    revealOffsetSeconds: 2 * 3600 + 15 * 60 + 40,
+    fallbackCommitOffset: 4 * 3600 + 20 * 60 + 15,
     winner: "0x91B2...6eF0",
     winningBid: "21.40 ETH",
     refundableBalance: "2.00 ETH",
@@ -121,19 +69,6 @@ const MOCK_AUCTION_DETAILS = {
       reason: "Odometer discrepancy check requested prior to escrow release.",
       status: "Under DAO Review (Mock)",
     },
-    image: buildAssetSvg({
-      bgStart: "#182230",
-      bgEnd: "#293a4f",
-      accent: "#fbbf24",
-      title: "2021 Used Car Inspection Lot",
-      subtitle: "ERC-721 Token #11 · Mock Asset Photograph",
-      motif: `
-        <path d="M210 245 L265 178 L505 178 L575 245 L595 245 L595 280 L195 280 L195 245 Z" fill="#0f172a" stroke="#fbbf24" stroke-width="4" stroke-linejoin="round" />
-        <circle cx="285" cy="282" r="28" fill="#1e293b" stroke="#fbbf24" stroke-width="4" />
-        <circle cx="510" cy="282" r="28" fill="#1e293b" stroke="#fbbf24" stroke-width="4" />
-        <line x1="290" y1="194" x2="488" y2="194" stroke="#94a3b8" stroke-width="3" />
-      `,
-    }),
     documents: {
       photo: {
         title: "Asset Photograph",
@@ -156,21 +91,11 @@ const MOCK_AUCTION_DETAILS = {
     },
   },
   3: {
-    id: 3,
-    title: "Genesis Digital Artwork #04",
     description:
       "1-of-1 generative glass sculpture edition minted under TrustBid's ERC-721 registry with archival master render and signed artist provenance.",
-    seller: "0xStudio...22d8",
-    tokenId: 8,
-    phase: "SETTLED",
-    startPrice: "1.50 ETH",
-    startPriceEth: "1.50",
-    minDeposit: "0.25 ETH",
-    minDepositEth: "0.25",
-    cid: "QmA7...2zW9",
     fullCid: "QmA7d4F6gH8jK2lM9nP1qR3sT5vW7xY9bC1dE2zW9",
-    commitOffsetSeconds: 5 * 3600 + 10 * 60,
-    revealOffsetSeconds: 1 * 3600 + 45 * 60,
+    fallbackCommitOffset: 5 * 3600 + 10 * 60,
+    fallbackRevealOffset: 1 * 3600 + 45 * 60,
     winner: "0x3A9f...82D1",
     winningBid: "3.20 ETH",
     refundableBalance: "0.25 ETH",
@@ -179,18 +104,6 @@ const MOCK_AUCTION_DETAILS = {
       reason: "Metadata hash mismatch review requested by a secondary bidder.",
       status: "Under DAO Review (Mock)",
     },
-    image: buildAssetSvg({
-      bgStart: "#132920",
-      bgEnd: "#1e3a34",
-      accent: "#6ee7a8",
-      title: "Genesis Digital Artwork #04",
-      subtitle: "ERC-721 Token #8 · Mock Asset Photograph",
-      motif: `
-        <polygon points="400,95 515,210 400,325 285,210" fill="none" stroke="#6ee7a8" stroke-width="4" />
-        <polygon points="400,130 480,210 400,290 320,210" fill="#6ee7a8" opacity="0.22" />
-        <circle cx="400" cy="210" r="24" fill="#f8fafc" opacity="0.9" />
-      `,
-    }),
     documents: {
       photo: {
         title: "Asset Photograph",
@@ -209,42 +122,20 @@ const MOCK_AUCTION_DETAILS = {
     },
   },
   4: {
-    id: 4,
-    title: "Leica M3 Vintage Lens",
     description:
       "Classic 50mm f/2 Summicron collapsible rangefinder lens with original metal hood, aperture blade check, and collector storage case.",
-    seller: "0x9aF0...77d2",
-    tokenId: 9,
-    phase: "DISPUTED",
-    startPrice: "1.20 ETH",
-    startPriceEth: "1.20",
-    minDeposit: "0.30 ETH",
-    minDepositEth: "0.30",
-    cid: "QmD5...7vN3",
     fullCid: "QmD5h8J2kL4mN6pQ8rS1tU3vW5xY7zA9bC2dE7vN3",
-    commitOffsetSeconds: 3 * 3600 + 30 * 60,
-    revealOffsetSeconds: 1 * 3600 + 20 * 60,
+    fallbackCommitOffset: 3 * 3600 + 30 * 60,
+    fallbackRevealOffset: 1 * 3600 + 20 * 60,
     winner: "0x6C2e...19aB",
     winningBid: "1.95 ETH",
     refundableBalance: "0.30 ETH",
     dispute: {
       id: "DSP-118",
-      reason: "Winning bidder reported minor internal haze not noted in the original condition summary.",
+      reason:
+        "Winning bidder reported minor internal haze not noted in the original condition summary.",
       status: "Under DAO Review (Mock)",
     },
-    image: buildAssetSvg({
-      bgStart: "#2a1619",
-      bgEnd: "#3f1f24",
-      accent: "#ff9999",
-      title: "Leica M3 Vintage Lens · 50mm f/2",
-      subtitle: "ERC-721 Token #9 · Mock Asset Photograph",
-      motif: `
-        <circle cx="400" cy="205" r="100" fill="#160c0e" stroke="#ff9999" stroke-width="4" />
-        <circle cx="400" cy="205" r="68" fill="#231215" stroke="#fecaca" stroke-width="3" />
-        <circle cx="400" cy="205" r="34" fill="#ff9999" opacity="0.28" />
-        <circle cx="414" cy="191" r="9" fill="#ffffff" opacity="0.7" />
-      `,
-    }),
     documents: {
       photo: {
         title: "Asset Photograph",
@@ -268,6 +159,27 @@ const MOCK_AUCTION_DETAILS = {
   },
 };
 
+const MOCK_AUCTION_DETAILS = Object.fromEntries(
+  MOCK_AUCTIONS.map((shared) => {
+    const extra = AUCTION_DETAIL_EXTRAS[shared.id] || {};
+    return [
+      shared.id,
+      {
+        ...shared,
+        ...extra,
+        startPriceEth: String(shared.startPrice).replace(/\s*ETH$/i, ""),
+        minDepositEth: String(shared.minDeposit).replace(/\s*ETH$/i, ""),
+        commitDeadline:
+          shared.commitDeadline ??
+          (extra.fallbackCommitOffset ? SESSION_START_SECONDS + extra.fallbackCommitOffset : null),
+        revealDeadline:
+          shared.revealDeadline ??
+          (extra.fallbackRevealOffset ? SESSION_START_SECONDS + extra.fallbackRevealOffset : null),
+      },
+    ];
+  })
+);
+
 function buildPhaseEvents(auction, phase) {
   const base = [
     {
@@ -283,7 +195,8 @@ function buildPhaseEvents(auction, phase) {
       id: "ev-commit-1",
       name: "Bid Committed",
       category: "commit",
-      description: "Sealed bid commitment recorded. Bid amount and secret passphrase remain hidden.",
+      description:
+        "Sealed bid commitment recorded. Bid amount and secret passphrase remain hidden.",
       timestamp: "2027-01-01 11:14 UTC",
       actor: "0x3A9f...82D1",
       reference: "0x8f4c...21a9",
@@ -292,7 +205,8 @@ function buildPhaseEvents(auction, phase) {
       id: "ev-commit-2",
       name: "Bid Committed",
       category: "commit",
-      description: "Sealed bid commitment recorded. Bid amount and secret passphrase remain hidden.",
+      description:
+        "Sealed bid commitment recorded. Bid amount and secret passphrase remain hidden.",
       timestamp: "2027-01-01 12:42 UTC",
       actor: "0x7099...79C8",
       reference: "0x4e1b...9c04",
@@ -400,16 +314,16 @@ function parseEthInput(value, label) {
   } catch {
     return {
       wei: null,
-      error: `Enter a valid ETH amount with up to 18 decimal places.`,
+      error: "Enter a valid ETH amount with up to 18 decimal places.",
     };
   }
 }
 
 function AuctionDetailContent({ auction }) {
   const [phase, setPhase] = useState(auction.phase);
-  const [mountTime] = useState(() => Math.floor(Date.now() / 1000));
   const [selectedDocKey, setSelectedDocKey] = useState("photo");
   const [extraEvents, setExtraEvents] = useState([]);
+  const [failedImageSrc, setFailedImageSrc] = useState(null);
 
   // COMMIT form state
   const [commitBidEth, setCommitBidEth] = useState(auction.startPriceEth);
@@ -427,6 +341,62 @@ function AuctionDetailContent({ auction }) {
   // ENDED / SETTLED mock actions
   const [settledSimulated, setSettledSimulated] = useState(false);
   const [refundWithdrawn, setRefundWithdrawn] = useState(false);
+
+  const isTimedPhase = phase === "COMMIT" || phase === "REVEAL";
+  const activeDeadline =
+    phase === "COMMIT"
+      ? auction.commitDeadline
+      : phase === "REVEAL"
+        ? auction.revealDeadline
+        : null;
+  const hasValidDeadline =
+    isTimedPhase && Number.isSafeInteger(activeDeadline) && activeDeadline > 0;
+
+  const [expiredDeadline, setExpiredDeadline] = useState(() =>
+    hasValidDeadline && activeDeadline <= Math.floor(Date.now() / 1000)
+      ? activeDeadline
+      : null
+  );
+
+  useEffect(() => {
+    if (!hasValidDeadline) return undefined;
+
+    // Align expiry checks with whole seconds and focus/visibility events
+    // so deadline expiry stays consistent with AuctionCard and CountdownTimer.
+    let timeout;
+    function checkExpiry() {
+      const now = Math.floor(Date.now() / 1000);
+      if (now >= activeDeadline) {
+        setExpiredDeadline(activeDeadline);
+        return;
+      }
+      setExpiredDeadline(null);
+      timeout = setTimeout(checkExpiry, 1000 - (Date.now() % 1000));
+    }
+
+    function handleResume() {
+      clearTimeout(timeout);
+      checkExpiry();
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    timeout = setTimeout(
+      checkExpiry,
+      now >= activeDeadline ? 0 : 1000 - (Date.now() % 1000)
+    );
+    window.addEventListener("focus", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
+
+    return () => {
+      clearTimeout(timeout);
+      window.removeEventListener("focus", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
+    };
+  }, [hasValidDeadline, activeDeadline]);
+
+  const isDeadlineExpired = hasValidDeadline && expiredDeadline === activeDeadline;
+  const showImage = Boolean(auction.image) && failedImageSrc !== auction.image;
+  const imageAlt = auction.imageAlt || auction.title;
 
   const startingPriceWei = ethers.parseEther(auction.startPriceEth);
   const minDepositWei = ethers.parseEther(auction.minDepositEth);
@@ -471,15 +441,20 @@ function AuctionDetailContent({ auction }) {
       ? computeBidCommitment(revealBidParsed.wei, revealSecret, PREVIEW_BIDDER)
       : "";
 
-  const activeDeadline =
-    phase === "COMMIT"
-      ? mountTime + auction.commitOffsetSeconds
-      : mountTime + auction.revealOffsetSeconds;
-
   const docEntries = [
     { key: "photo", label: "Asset Photograph", required: true, data: auction.documents.photo },
-    { key: "ownership", label: "Ownership Certificate", required: true, data: auction.documents.ownership },
-    { key: "inspection", label: "Inspection Report", required: false, data: auction.documents.inspection },
+    {
+      key: "ownership",
+      label: "Ownership Certificate",
+      required: false,
+      data: auction.documents.ownership,
+    },
+    {
+      key: "inspection",
+      label: "Inspection Report",
+      required: false,
+      data: auction.documents.inspection,
+    },
   ];
 
   const activeDoc =
@@ -500,7 +475,7 @@ function AuctionDetailContent({ auction }) {
 
   function handleMockCommit(event) {
     event.preventDefault();
-    if (!commitAllValidation.valid || !liveCommitHash) return;
+    if (isDeadlineExpired || !commitAllValidation.valid || !liveCommitHash) return;
 
     const shortHash = `${liveCommitHash.slice(0, 10)}...${liveCommitHash.slice(-6)}`;
     setCommitFeedback(
@@ -523,21 +498,22 @@ function AuctionDetailContent({ auction }) {
 
   function handleMockReveal(event) {
     event.preventDefault();
-    if (!revealPreviewHash) return;
+    if (isDeadlineExpired || !revealPreviewHash) return;
 
+    const shortHash = `${revealPreviewHash.slice(0, 10)}...${revealPreviewHash.slice(-6)}`;
     setRevealFeedback(
-      `Simulated reveal submitted for ${revealBidEth.trim()} ETH. No blockchain transaction was sent.`
+      `Local input validation passed and preview hash ${shortHash} was computed for ${revealBidEth.trim()} ETH. Commitment verification against an on-chain commit hash is not performed in this mock preview — matching passphrases are not yet verified.`
     );
     setExtraEvents((prev) => [
       ...prev,
       {
         id: `ev-mock-reveal-${prev.length + 1}`,
-        name: "Bid Revealed",
+        name: "Reveal Hash Previewed",
         category: "reveal",
-        description: `Simulated bid reveal recorded for ${revealBidEth.trim()} ETH.`,
+        description: `Local reveal inputs validated for ${revealBidEth.trim()} ETH (mock hash preview only — on-chain commitment verification not active).`,
         timestamp: "Just now (Mock)",
         actor: "0x7099...79C8",
-        reference: `${revealPreviewHash.slice(0, 10)}...${revealPreviewHash.slice(-6)}`,
+        reference: shortHash,
       },
     ]);
   }
@@ -601,7 +577,7 @@ function AuctionDetailContent({ auction }) {
               {phase === "COMMIT"
                 ? "Submit a sealed cryptographic commitment during the commit window."
                 : phase === "REVEAL"
-                  ? "Verify your sealed commitment before the reveal deadline to finalize ranking."
+                  ? "Validate your reveal inputs and preview the commitment hash before the reveal deadline."
                   : phase === "ENDED"
                     ? "Commit and reveal windows have closed. Trigger settlement or reclaim an eligible deposit."
                     : phase === "SETTLED"
@@ -635,11 +611,18 @@ function AuctionDetailContent({ auction }) {
         <div className="auction-detail-col">
           <section className="panel asset-card" aria-labelledby="asset-title">
             <div className="asset-card__media">
-              <img
-                src={auction.image}
-                alt={auction.title}
-                className="asset-card__img"
-              />
+              {showImage ? (
+                <img
+                  src={auction.image}
+                  alt={imageAlt}
+                  className="asset-card__img"
+                  onError={() => setFailedImageSrc(auction.image)}
+                />
+              ) : (
+                <div className="asset-card__img-fallback" role="img" aria-label={imageAlt}>
+                  <span>Image unavailable</span>
+                </div>
+              )}
               <div className="asset-card__overlay">
                 <PhaseBadge phase={phase} />
                 <span className="asset-card__id-chip">Auction #{auction.id}</span>
@@ -655,11 +638,34 @@ function AuctionDetailContent({ auction }) {
               </div>
 
               <div className="asset-timer-bar">
-                {phase === "COMMIT" || phase === "REVEAL" ? (
-                  <CountdownTimer
-                    deadline={activeDeadline}
-                    label={phase === "COMMIT" ? "Commit Window Remaining" : "Reveal Window Remaining"}
-                  />
+                {isTimedPhase ? (
+                  hasValidDeadline ? (
+                    isDeadlineExpired ? (
+                      <div className="asset-timer-bar__expiry">
+                        <span className="asset-timer-bar__expiry-label">
+                          {phase === "COMMIT"
+                            ? "Commit Window Remaining"
+                            : "Reveal Window Remaining"}
+                        </span>
+                        <span className="asset-timer-bar__expired" role="status">
+                          {phase === "COMMIT"
+                            ? "Commit deadline expired"
+                            : "Reveal deadline expired"}
+                        </span>
+                      </div>
+                    ) : (
+                      <CountdownTimer
+                        deadline={activeDeadline}
+                        label={
+                          phase === "COMMIT"
+                            ? "Commit Window Remaining"
+                            : "Reveal Window Remaining"
+                        }
+                      />
+                    )
+                  ) : (
+                    <span className="asset-timer-bar__status">Deadline unavailable</span>
+                  )
                 ) : (
                   <span className="asset-timer-bar__status">
                     {phase === "ENDED"
@@ -737,7 +743,8 @@ function AuctionDetailContent({ auction }) {
 
                     {isMissing ? (
                       <p className="ipfs-doc-card__note">
-                        Not provided by seller for this auction. Optional documents are not required to bid.
+                        Not provided by seller for this auction. Optional documents are not required
+                        to bid.
                       </p>
                     ) : (
                       <>
@@ -767,18 +774,23 @@ function AuctionDetailContent({ auction }) {
             {activeDoc && activeDoc.data && (
               <div className="ipfs-preview-box" aria-live="polite">
                 <div className="ipfs-preview-box__head">
-                  <h3 className="ipfs-preview-box__title">
-                    Preview: {activeDoc.data.title}
-                  </h3>
+                  <h3 className="ipfs-preview-box__title">Preview: {activeDoc.data.title}</h3>
                   <span className="ipfs-doc-card__cid">{activeDoc.data.cid}</span>
                 </div>
 
                 {activeDoc.key === "photo" ? (
-                  <img
-                    src={auction.image}
-                    alt={`${auction.title} mock IPFS photograph`}
-                    className="ipfs-preview-box__media"
-                  />
+                  showImage ? (
+                    <img
+                      src={auction.image}
+                      alt={imageAlt}
+                      className="ipfs-preview-box__media"
+                      onError={() => setFailedImageSrc(auction.image)}
+                    />
+                  ) : (
+                    <div className="asset-card__img-fallback ipfs-preview-box__media" role="img" aria-label={imageAlt}>
+                      <span>Image unavailable</span>
+                    </div>
+                  )
                 ) : (
                   <div className="ipfs-preview-box__doc">
                     <strong>{activeDoc.data.fileType}</strong>
@@ -790,7 +802,8 @@ function AuctionDetailContent({ auction }) {
                 )}
 
                 <p className="ipfs-preview-box__disclaimer">
-                  Simulated IPFS document preview for frontend layout demonstration. This document has not been fetched from Pinata or cryptographically verified on-chain.
+                  Simulated IPFS document preview for frontend layout demonstration. This document
+                  has not been fetched from Pinata or cryptographically verified on-chain.
                 </p>
               </div>
             )}
@@ -804,7 +817,8 @@ function AuctionDetailContent({ auction }) {
           {phase === "COMMIT" && (
             <section className="panel action-panel" aria-labelledby="commit-panel-heading">
               <div className="action-panel__notice">
-                <strong>Simulated UI Action:</strong> Committing here previews client-side commitment hashing and local state only. No blockchain transaction is sent.
+                <strong>Simulated UI Action:</strong> Committing here previews client-side
+                commitment hashing and local state only. No blockchain transaction is sent.
               </div>
 
               <div className="action-panel__header">
@@ -877,7 +891,9 @@ function AuctionDetailContent({ auction }) {
                 <div className="action-field">
                   <div className="action-field__label-row">
                     <label htmlFor="commit-deposit-amount">Deposit Amount</label>
-                    <span className="action-field__hint">Minimum required: {auction.minDeposit}</span>
+                    <span className="action-field__hint">
+                      Minimum required: {auction.minDeposit}
+                    </span>
                   </div>
                   <div className="input-with-unit">
                     <input
@@ -886,7 +902,9 @@ function AuctionDetailContent({ auction }) {
                       value={commitDepositEth}
                       onChange={(e) => setCommitDepositEth(e.target.value)}
                       aria-invalid={!commitDepositValidation.valid}
-                      aria-describedby={!commitDepositValidation.valid ? "commit-deposit-error" : undefined}
+                      aria-describedby={
+                        !commitDepositValidation.valid ? "commit-deposit-error" : undefined
+                      }
                     />
                     <span className="input-with-unit__unit">ETH</span>
                   </div>
@@ -912,15 +930,23 @@ function AuctionDetailContent({ auction }) {
                 </div>
 
                 <div className="callout-box">
-                  Your bid is hidden from other participants until the reveal phase. Save your secret passphrase safely — you will need it later.
+                  Your bid is hidden from other participants until the reveal phase. Save your
+                  secret passphrase safely — you will need it later.
                 </div>
+
+                {isDeadlineExpired && (
+                  <div className="callout-box callout-box--expired" role="status">
+                    Commit deadline expired. Sealed bids can no longer be submitted for this
+                    auction.
+                  </div>
+                )}
 
                 <button
                   type="submit"
                   className="btn-primary action-btn-full"
-                  disabled={!commitAllValidation.valid || !liveCommitHash}
+                  disabled={isDeadlineExpired || !commitAllValidation.valid || !liveCommitHash}
                 >
-                  Commit Sealed Bid (Mock)
+                  {isDeadlineExpired ? "Commit Deadline Expired" : "Commit Sealed Bid (Mock)"}
                 </button>
 
                 {commitFeedback && (
@@ -935,13 +961,19 @@ function AuctionDetailContent({ auction }) {
           {phase === "REVEAL" && (
             <section className="panel action-panel" aria-labelledby="reveal-panel-heading">
               <div className="action-panel__notice">
-                <strong>Simulated UI Action:</strong> Revealing here validates inputs locally and appends a mock timeline entry. No on-chain transaction is sent.
+                <strong>Mock Input Validation &amp; Hash Preview:</strong> This form validates your
+                inputs locally and generates the corresponding commitment hash preview only. Actual
+                commitment verification against an on-chain commit hash will be implemented in a
+                later issue.
               </div>
 
               <div className="action-panel__header">
                 <div>
-                  <h2 id="reveal-panel-heading">Commitment Verification</h2>
-                  <p>Enter the exact bid amount and secret passphrase used during the commit phase.</p>
+                  <h2 id="reveal-panel-heading">Reveal Input Validation &amp; Hash Preview</h2>
+                  <p>
+                    Enter your bid amount and secret passphrase to validate input format and preview
+                    the resulting commitment hash.
+                  </p>
                 </div>
                 <PhaseBadge phase="REVEAL" />
               </div>
@@ -973,7 +1005,7 @@ function AuctionDetailContent({ auction }) {
                 <div className="action-field">
                   <div className="action-field__label-row">
                     <label htmlFor="reveal-passphrase">Secret Passphrase</label>
-                    <span className="action-field__hint">Must match commit salt</span>
+                    <span className="action-field__hint">Must match commit salt on-chain</span>
                   </div>
                   <div className="secret-field">
                     <input
@@ -1006,7 +1038,10 @@ function AuctionDetailContent({ auction }) {
                 </div>
 
                 <div className="action-field">
-                  <label htmlFor="reveal-hash-preview">Computed Commitment Hash</label>
+                  <div className="action-field__label-row">
+                    <label htmlFor="reveal-hash-preview">Computed Commitment Hash (Unverified)</label>
+                    <span className="action-field__hint">Local preview only</span>
+                  </div>
                   <output
                     id="reveal-hash-preview"
                     className="commitment-output"
@@ -1017,19 +1052,29 @@ function AuctionDetailContent({ auction }) {
                 </div>
 
                 <div className="callout-box callout-box--warning">
-                  Unrevealed commitments forfeit their escrowed collateral deposit after the reveal window closes.
+                  Unrevealed commitments forfeit their escrowed collateral deposit after the reveal
+                  window closes. On-chain hash matching is not active in this mock preview.
                 </div>
+
+                {isDeadlineExpired && (
+                  <div className="callout-box callout-box--expired" role="status">
+                    Reveal deadline expired. Bid reveals can no longer be submitted for this
+                    auction.
+                  </div>
+                )}
 
                 <button
                   type="submit"
                   className="btn-primary action-btn-full"
-                  disabled={!revealPreviewHash}
+                  disabled={isDeadlineExpired || !revealPreviewHash}
                 >
-                  Reveal Bid (Mock)
+                  {isDeadlineExpired
+                    ? "Reveal Deadline Expired"
+                    : "Validate & Preview Reveal Hash (Mock)"}
                 </button>
 
                 {revealFeedback && (
-                  <div className="callout-box callout-box--success" role="status">
+                  <div className="callout-box callout-box--warning" role="status">
                     {revealFeedback}
                   </div>
                 )}
@@ -1040,13 +1085,17 @@ function AuctionDetailContent({ auction }) {
           {phase === "ENDED" && (
             <section className="panel action-panel" aria-labelledby="ended-panel-heading">
               <div className="action-panel__notice">
-                <strong>Simulated UI Action:</strong> Settlement and refund buttons below demonstrate the post-reveal workflow using mock balances only.
+                <strong>Simulated UI Action:</strong> Settlement and refund buttons below
+                demonstrate the post-reveal workflow using mock balances only.
               </div>
 
               <div className="action-panel__header">
                 <div>
-                  <h2 id="ended-panel-heading">Settlement & Refund Actions</h2>
-                  <p>The reveal phase has ended. Finalize the auction or withdraw an eligible mock deposit.</p>
+                  <h2 id="ended-panel-heading">Settlement &amp; Refund Actions</h2>
+                  <p>
+                    The reveal phase has ended. Finalize the auction or withdraw an eligible mock
+                    deposit.
+                  </p>
                 </div>
                 <PhaseBadge phase="ENDED" />
               </div>
@@ -1082,7 +1131,8 @@ function AuctionDetailContent({ auction }) {
               <hr className="action-divider" />
 
               <div className="callout-box">
-                Non-winning bidders who revealed a valid commitment before the deadline can reclaim their escrowed deposit.
+                Non-winning bidders who revealed a valid commitment before the deadline can reclaim
+                their escrowed deposit.
               </div>
 
               <button
@@ -1109,7 +1159,8 @@ function AuctionDetailContent({ auction }) {
           {phase === "SETTLED" && (
             <section className="panel action-panel" aria-labelledby="settled-panel-heading">
               <div className="action-panel__notice">
-                <strong>Simulated Result:</strong> Winner, payout, and refund status below use mock data and do not represent on-chain settlement.
+                <strong>Simulated Result:</strong> Winner, payout, and refund status below use mock
+                data and do not represent on-chain settlement.
               </div>
 
               <div className="action-panel__header">
@@ -1138,7 +1189,9 @@ function AuctionDetailContent({ auction }) {
                 </div>
                 <div className="kv-row">
                   <span className="kv-row__label">NFT Transfer</span>
-                  <span className="kv-row__value">Token #{auction.tokenId} → {auction.winner}</span>
+                  <span className="kv-row__value">
+                    Token #{auction.tokenId} → {auction.winner}
+                  </span>
                 </div>
                 <div className="kv-row">
                   <span className="kv-row__label">Mock Refundable Deposit</span>
@@ -1155,7 +1208,8 @@ function AuctionDetailContent({ auction }) {
               </div>
 
               <div className="callout-box">
-                Only non-winning bidders who revealed a valid commitment before the deadline can reclaim their deposit. Unrevealed commitments forfeit collateral per auction rules.
+                Only non-winning bidders who revealed a valid commitment before the deadline can
+                reclaim their deposit. Unrevealed commitments forfeit collateral per auction rules.
               </div>
 
               <button
@@ -1171,7 +1225,8 @@ function AuctionDetailContent({ auction }) {
 
               {refundWithdrawn && (
                 <div className="callout-box callout-box--success" role="status">
-                  Simulated refund of {auction.refundableBalance} recorded in the mock event timeline.
+                  Simulated refund of {auction.refundableBalance} recorded in the mock event
+                  timeline.
                 </div>
               )}
             </section>
@@ -1180,7 +1235,8 @@ function AuctionDetailContent({ auction }) {
           {phase === "DISPUTED" && (
             <section className="panel action-panel" aria-labelledby="disputed-panel-heading">
               <div className="action-panel__notice">
-                <strong>Simulated Dispute State:</strong> Normal bidding, reveal, and settlement actions are disabled while this mock dispute is open.
+                <strong>Simulated Dispute State:</strong> Normal bidding, reveal, and settlement
+                actions are disabled while this mock dispute is open.
               </div>
 
               <div className="action-panel__header">
@@ -1205,7 +1261,7 @@ function AuctionDetailContent({ auction }) {
                   <span className="kv-row__value">Frozen (Mock)</span>
                 </div>
                 <div className="kv-row">
-                  <span className="kv-row__label">Bidding & Settlement</span>
+                  <span className="kv-row__label">Bidding &amp; Settlement</span>
                   <span className="kv-row__value">Disabled</span>
                 </div>
               </div>
@@ -1225,9 +1281,7 @@ export default function AuctionDetailPage() {
   const { id } = useParams();
   const numericId = Number(id);
   const auction =
-    Number.isInteger(numericId) && numericId > 0
-      ? MOCK_AUCTION_DETAILS[numericId]
-      : null;
+    Number.isInteger(numericId) && numericId > 0 ? MOCK_AUCTION_DETAILS[numericId] : null;
 
   if (!auction) {
     return (
@@ -1236,7 +1290,8 @@ export default function AuctionDetailPage() {
           Auction Not Found
         </h1>
         <p>
-          No mock auction matches ID <code>{id || "unknown"}</code>. Return to the marketplace or select one of the available mock auctions below.
+          No mock auction matches ID <code>{id || "unknown"}</code>. Return to the marketplace or
+          select one of the available mock auctions below.
         </p>
         <div className="invalid-auction__links">
           <Link to="/" className="btn-primary">

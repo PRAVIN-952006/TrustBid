@@ -149,6 +149,19 @@
   object-fit: cover;
 }
 
+.asset-card__img-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  background: var(--tint);
+}
+
 .asset-card__overlay {
   position: absolute;
   top: 12px;
@@ -213,6 +226,24 @@
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--text-h);
+}
+
+.asset-timer-bar__expiry {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asset-timer-bar__expiry-label {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.asset-timer-bar__expired {
+  color: var(--error);
+  font-size: 0.88rem;
+  font-weight: 600;
 }
 
 .asset-meta-list {
@@ -546,6 +577,13 @@
 .callout-box--dispute {
   border-color: var(--phase-disputed);
   background: color-mix(in srgb, var(--phase-disputed) 10%, var(--field));
+}
+
+.callout-box--expired {
+  border-color: var(--error);
+  color: var(--error);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--error) 10%, var(--field));
 }
 
 .result-grid {
